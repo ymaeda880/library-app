@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>SKS 蔵書リストビューア</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <!-- Bulma（任意） -->
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css">
+  <style>
+    body { padding: 18px; }
+    .table thead th { position: sticky; top: 0; background: #fff; z-index: 1; }
+    .is-scroll { overflow: auto; max-height: 70vh; }
+    .tag.is-col { cursor: pointer; }
+    .help { white-space: nowrap; }
+  </style>
+</head>
+<body>
+<div id="app" class="container is-fluid">
+  <h1 class="title">📚 SKS 蔵書リストビューア（CSV）</h1>
+
+  <div class="box">
+    <div class="columns is-multiline">
+      <div class="column is-12">
+        <div class="field is-grouped is-flex-wrap-wrap">
+          <div class="control">
+            <div class="file has-name is-primary">
+              <label class="file-label">
+                <input class="file-input" type="file" accept=".csv,text/csv" @change="OpenDialog">
+                <span class="file-cta">
+                  <span class="file-icon">📄</span>
+                  <span class="file-label">CSVを選択</span>
+                </span>
+                <span class="file-name">{{ csvTitle || '（未選択）' }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="control">
+            <button class="button is-link" @click="RequestCsvPath(DEFAULT_CSV_PATH)">サンプルCSVを読み込む</button>
+          </div>
+
+          <div class="control is-expanded">
+            <input class="input" type="text" v-model.trim="searchWord" placeholder="全体フリーワード検索（例：New Zealand, 明治神宮 など）">
+          </div>
+
+          <div class="control">
+            <div class="select">
+              <select v-model="sortColIdx">
+                <option :value="null">並べ替え列：なし</option>
+                <option v-for="(c,i) in csvCols" :key="'colsel'+i" :value="i">{{ i+1 }}: {{ c }}</option>
+              </select>
+            </div>
+          </div>
+          <div class="control">
+            <div class="select">
+              <select v-model="listsort">
+                <option value="">方向</option>
+                <option value="asc">昇順</option>
+                <option value="desc">降順</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="control">
+            <div class="select">
+              <select v-model.number="parPage">
+                <option :value="10">10行</option>
+                <option :value="20">20行</option>
+                <option :value="50">50行</option>
+                <option :value="100">100行</option>
+              </select>
+            </div>
+          </div>
+
+        </div>
+        <p class="help">既定CSV: <code>{{ DEFAULT_CSV_PATH }}</code></p>
+      </div>
+
+      <!-- 列ごとの検索行 -->
+      <div class="column is-12" v-if="csvCols.length">
+        <div class="tags">
+          <span class="tag is-info is-light">列ごとの検索は各ヘッダ下の入力欄を使用</span>
+          <span class="tag">件数: {{ filteredItems.length }}</span>
+          <span class="tag">ページ: {{ currentPage }}/{{ getPageCount }}</span>
+        </div>
+      </div>
+
+      <div class="column is-12 is-scroll" v-if="csvCols.length">
+        <table class="table is-fullwidth is-striped is-hoverable is-narrow">
+          <thead>
+            <tr>
+              <th v-for="(col, i) in csvCols" :key="'h'+i">{{ col }}</th>
+            </tr>
+            <!-- 列ごとの検索UI（文字列／数値切替＋eq/ge/le） -->
+            <tr>
+              <th v-for="(colObj, i) in csvColsObj" :key="'f'+i">
+                <div class="field has-addons">
+                  <p class="control is-expanded">
+                    <input class="input" type="text" v-model.trim="colObj.searchWord" :placeholder="colObj.isSearchNumber ? '数値検索' : '文字検索'">
+                  </p>
+                  <p class="control">
+                    <span class="select">
+                      <select v-model="colObj.isSearchNumber">
+                        <option :value="false">文字</option>
+                        <option :value="true">数値</option>
+                      </select>
+                    </span>
+                  </p>
+                </div>
+                <div class="field" v-if="colObj.isSearchNumber">
+                  <div class="control">
+                    <div class="select is-small">
+                      <select v-model="numSearchCols[i]" @change="setNumSearchCol(i, numSearchCols[i])">
+                        <option value="eq">＝</option>
+                        <option value="ge">≧</option>
+                        <option value="le">≦</option>
+                      </select>
+                    </div>
+                  </div>
+                </div>
+              </th>
+            </tr>
+          </thead>
+
+          <tbody>
+            <tr v-for="(row, rIdx) in getItems" :key="'r'+rIdx">
+              <td v-for="(cell, cIdx) in row" :key="'c'+rIdx+'-'+cIdx">{{ cell }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <div class="column is-12" v-if="getPageCount > 1">
+        <paginate
+          :page-count="getPageCount"
+          :page-range="3"
+          :margin-pages="1"
+          :click-handler="paginateClickCallback"
+          :prev-text="'＜'"
+          :next-text="'＞'"
+          :container-class="'pagination-list'">
+        </paginate>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- 依存ライブラリ（Vue2 / Papa Parse / Lodash / vuejs-paginate） -->
+<script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+<script src="https://unpkg.com/vuejs-paginate@latest"></script>
+
+<script>
+Vue.component('paginate', VuejsPaginate)
+
+new Vue({
+  el: '#app',
+  data: {
+    DEFAULT_CSV_PATH: 'SKS_booklist_sample_棚番号アポストロフィ付.csv', // ←必要に応じて変更
+    isOpenMenu: false,
+    isOpenSearchOption: false,
+    gridClass: 'is-6',
+    parPage: 20,
+    currentPage: 1,
+    csvTitle: '',
+    csvCols: [],
+    csvColsObj: [],
+    csvData: [],
+    allCsvData: [],
+    numSearchCols: [],
+    searchWord: '',
+    suggestList: [],
+    listsort: '',
+    sortColIdx: null, // 並べ替え対象列
+  },
+  methods: {
+    OpenDialog(ev) {
+      const file = ev.target.files && ev.target.files[0]
+      if (!file) return
+      const reader = new FileReader()
+      this.csvTitle = file.name
+      reader.onload = (e) => {
+        const res = e.target.result
+        this.ConvertCsv(res)
+      }
+      reader.readAsText(file, 'UTF-8')
+    },
+    ConvertCsv(csvText) {
+      Papa.parse(csvText, {
+        skipEmptyLines: 'greedy',
+        complete: (results) => {
+          if (!results.data || !results.data.length) return
+          this.csvCols = results.data[0]
+          this.csvData = results.data.slice(1)
+          this.allCsvData = results.data.slice(1)
+          this.setCsvColsObj()
+          this.currentPage = 1
+        }
+      })
+    },
+    RequestCsvPath(csvPath) {
+      // Promise を返すように修正
+      return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest()
+        xhr.open('GET', csvPath, true)
+        xhr.overrideMimeType('text/plain; charset=UTF-8')
+        xhr.onload = () => {
+          this.csvTitle = csvPath
+          this.ConvertCsv(xhr.responseText)
+          resolve()
+        }
+        xhr.onerror = () => reject(new Error(xhr.statusText || 'XHR error'))
+        xhr.send(null)
+      })
+    },
+    paginateClickCallback(pageNum) {
+      this.currentPage = Number(pageNum) || 1
+    },
+    setCsvColsObj() {
+      this.csvColsObj = []
+      this.numSearchCols = []
+      this.suggestList = []
+
+      this.csvCols.forEach((col, index) => {
+        let colSuggestList = []
+        // 初期サジェストは全件から
+        this.csvData.forEach(row => {
+          const v = row[index]
+          if (v !== undefined && v !== null) {
+            colSuggestList.push(v)
+            this.suggestList.push(v)
+          }
+        })
+        colSuggestList = Array.from(new Set(colSuggestList))
+        this.suggestList = Array.from(new Set(this.suggestList))
+
+        this.csvColsObj.push({
+          name: col,
+          isSearch: true,
+          isSearchNumber: false,
+          isDisplay: true,
+          searchWord: '',
+          suggestList: colSuggestList
+        })
+        this.numSearchCols.push('eq')
+      })
+    },
+    setNumSearchCol(index, mode) {
+      // reactivity 保持
+      this.$set(this.numSearchCols, index, mode)
+      this.$forceUpdate()
+    },
+    isSmartPhone() {
+      const isSp = window.matchMedia && window.matchMedia('(max-width: 768px)').matches
+      this.gridClass = isSp ? 'is-12' : 'is-6'
+    },
+  },
+  mounted() {
+    this.RequestCsvPath(this.DEFAULT_CSV_PATH)
+    this.isSmartPhone()
+  },
+  computed: {
+    getItems() {
+      const current = this.currentPage * this.parPage
+      const start = current - this.parPage
+      return this.filteredItems.slice(start, current)
+    },
+    filteredItems() {
+      let csvResult = this.csvData
+
+      // 全体フリーワード
+      if (this.searchWord) {
+        const q = this.searchWord
+        csvResult = csvResult.filter(row => row.some(col => String(col ?? '').includes(q)))
+      }
+
+      // 列ごとフィルタ
+      this.csvColsObj.forEach((colObj, index) => {
+        if (!colObj.searchWord) return
+        if (!colObj.isSearchNumber) {
+          const q = colObj.searchWord
+          csvResult = csvResult.filter(row => String(row[index] ?? '').includes(q))
+        } else {
+          const searchNum = Number(colObj.searchWord)
+          csvResult = csvResult.filter(row => {
+            const n = Number(row[index])
+            if (!isFinite(n)) return false
+            const mode = this.numSearchCols[index]
+            if (mode === 'eq') return n === searchNum
+            if (mode === 'ge') return n >= searchNum
+            if (mode === 'le') return n <= searchNum
+            return false
+          })
+        }
+      })
+
+      // 並べ替え
+      if (this.listsort && this.sortColIdx !== null) {
+        const idx = Number(this.sortColIdx)
+        csvResult = _.orderBy(csvResult, row => row?.[idx], [this.listsort])
+      }
+      return csvResult
+    },
+    getPageCount() {
+      const pageCount = Math.max(1, Math.ceil(this.filteredItems.length / this.parPage))
+      if (this.currentPage > pageCount) this.currentPage = 1 // 最小手当
+      return pageCount
+    },
+  }
+})
+</script>
+</body>
+</html>

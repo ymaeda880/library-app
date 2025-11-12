@@ -1,0 +1,9 @@
+# .streamlit/config.toml
+# プロジェクト名：library_app
+
+[server]
+port = 9999
+address = "0.0.0.0"
+baseUrlPath = "/library"
+enableCORS = false
+headless = true

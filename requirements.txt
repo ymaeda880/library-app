@@ -1,0 +1,12 @@
+# 必要なパッケージを1行ずつ記載してください
+# streamlit>=1.37
+
+fastapi
+uvicorn
+openai>=1.51.0
+python-dotenv
+toml
+
+openpyxl
+
+weasyprint>=62.0    

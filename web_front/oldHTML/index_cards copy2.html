@@ -1,0 +1,685 @@
+<!DOCTYPE html>
+<html lang="ja">
+  <head>
+    <meta charset="utf-8" />
+    <title>SKS 蔵書リストビューア</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link
+      rel="stylesheet"
+      href="https://cdn.jsdelivr.net/npm/bulma@0.9.4/css/bulma.min.css"
+    />
+    <style>
+      body {
+        padding: 18px;
+      }
+      .search-bar {
+        margin-bottom: 10px;
+      }
+      .result-count {
+        white-space: nowrap;
+        margin-left: 0.5rem;
+      }
+      .pagination-wrapper {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin-top: 12px;
+        flex-wrap: wrap;
+      }
+      .pagination-list {
+        display: inline-flex;
+        gap: 4px;
+      }
+      .pagination-list > li > a,
+      .pagination-list > li > span {
+        display: inline-flex;
+        justify-content: center;
+        align-items: center;
+        width: 36px;
+        height: 36px;
+        border: 1px solid #dbdbdb;
+        border-radius: 6px;
+        font-weight: 600;
+        color: #363636;
+        background: #fff;
+      }
+      .pagination-active {
+        background: #3273dc;
+        color: #fff !important;
+        border-color: #3273dc !important;
+      }
+      .radio-group {
+        display: inline-flex;
+        gap: 0.75rem;
+        align-items: center;
+        flex-wrap: wrap;
+      }
+      .sticky-top {
+        position: sticky;
+        top: 0;
+        z-index: 5;
+        background: #fff;
+        padding-top: 6px;
+        padding-bottom: 6px;
+      }
+      .tag.meta {
+        background: #f5f5f5;
+        color: #363636;
+      }
+      .container-narrow {
+        max-width: 900px;
+        margin: 0 auto;
+      }
+
+      .card-item {
+        border: 1px solid #7c3aed33;
+        border-radius: 12px;
+        background: #f8fafc;
+        padding: 16px 18px;
+        margin-bottom: 14px;
+      }
+      .card-item:hover {
+        box-shadow: 0 6px 16px rgba(28, 28, 66, 0.08);
+      }
+      .book-title {
+        font-size: 1.05rem;
+        font-weight: 800;
+        color: #111827;
+      }
+
+      .meta-grid {
+        display: grid;
+        grid-template-columns: 80px 1fr;
+        grid-row-gap: 0.25rem;
+        grid-column-gap: 0.75rem;
+        font-size: 0.85rem;
+        color: #374151;
+      }
+      .meta-label {
+        color: #6b21a8;
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        cursor: default;
+        font-size: 0.8rem;
+      }
+
+      .meta-tags {
+        margin-top: 0.4rem;
+        display: flex;
+        gap: 22px;
+        flex-wrap: wrap;
+        font-size: 0.8rem;
+        color: #374151;
+      }
+      .meta-tag-label {
+        color: #6b21a8;
+        text-decoration: underline;
+        text-underline-offset: 2px;
+        font-weight: 700;
+        margin-right: 0.35rem;
+        font-size: 0.8rem;
+      }
+      .meta-tag-val {
+        color: #111827;
+      }
+
+      #app.container {
+        padding-left: 8px;
+        padding-right: 8px;
+      }
+
+      mark.q {
+        background: #fff3b0;
+        padding: 0 0.15em;
+        border-radius: 0.25em;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app" class="container container-narrow">
+      <h1 class="title">📚 SKS 蔵書リストビューア</h1>
+
+      <div class="box sticky-top">
+        <div class="field is-grouped is-flex-wrap-wrap search-bar">
+          <div class="control">
+            <div class="file has-name is-primary">
+              <label class="file-label">
+                <input
+                  class="file-input"
+                  type="file"
+                  accept=".csv,text/csv"
+                  @change="OpenDialog"
+                />
+                <span class="file-cta">
+                  <span class="file-icon">📄</span>
+                  <span class="file-label">CSVを選択</span>
+                </span>
+                <span class="file-name">{{ csvTitle || '（未選択）' }}</span>
+              </label>
+            </div>
+          </div>
+
+          <div class="control">
+            <button
+              class="button is-link"
+              @click="RequestCsvPath(DEFAULT_CSV_PATH)"
+            >
+              既定CSVを読み込み
+            </button>
+          </div>
+
+          <div class="control is-expanded">
+            <input
+              class="input is-medium"
+              type="text"
+              v-model.trim="stagedSearch"
+              placeholder="検索キーワード（タイトル・編著者・発行年など）"
+            />
+          </div>
+
+          <div class="control">
+            <div class="select">
+              <select v-model.number="parPage">
+                <option :value="10">10件</option>
+                <option :value="20">20件</option>
+                <option :value="50">50件</option>
+                <option :value="100">100件</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="control">
+            <span class="tag meta">総件数: {{ resultCount }}</span>
+          </div>
+
+          <div class="control">
+            <button class="button is-primary" @click="DoLocalSearch">
+              ローカル検索
+            </button>
+          </div>
+
+          <div class="control">
+            <button
+              class="button is-info"
+              @click="ServerSearch"
+              :disabled="isSearching"
+            >
+              <span v-if="!isSearching">サーバー検索（GPT）</span>
+              <span v-else>検索中...</span>
+            </button>
+          </div>
+
+          <div class="control">
+            <span class="tag meta">現在モード：{{ modeLabel }}</span>
+          </div>
+        </div>
+
+        <div class="field">
+          <div class="radio-group">
+            <label class="radio"
+              ><input type="radio" value="shelf" v-model="sortKey" />
+              棚番号順</label
+            >
+            <label class="radio"
+              ><input type="radio" value="new" v-model="sortKey" />
+              新しい順</label
+            >
+            <label class="radio"
+              ><input type="radio" value="old" v-model="sortKey" />
+              古い順</label
+            >
+            <label class="radio"
+              ><input type="radio" value="" v-model="sortKey" />
+              並べ替えなし</label
+            >
+            <span class="help result-count"
+              >ページ {{ currentPage }} / {{ getPageCount }}</span
+            >
+          </div>
+        </div>
+      </div>
+
+      <!-- デバッグ表示 -->
+      <div class="field">
+        <label class="checkbox">
+          <input type="checkbox" v-model="showDebug" /> デバッグ表示
+        </label>
+        <div
+          v-if="showDebug"
+          class="content"
+          style="
+            font-size: 0.9rem;
+            padding: 0.5rem 1rem;
+            background: #f8f8f8;
+            border: 1px solid #eee;
+            border-radius: 8px;
+          "
+        >
+          <p>
+            <strong>mode</strong>: {{ useServerResult ? 'server' : 'local' }}
+          </p>
+          <p>
+            <strong>stagedSearch</strong>: "{{ stagedSearch }}" /
+            <strong>searchWord</strong>: "{{ searchWord }}"
+          </p>
+          <p>
+            <strong>csvCols.length</strong>: {{ csvCols.length }} /
+            <strong>csvData.length</strong>: {{ csvData.length }}
+          </p>
+          <p>
+            <strong>filteredItems.length</strong>: {{ filteredItems.length }} /
+            <strong>viewItems.length</strong>: {{ viewItems.length }}
+          </p>
+          <p>
+            <strong>currentPage</strong>: {{ currentPage }} /
+            <strong>parPage</strong>: {{ parPage }} / <strong>sortKey</strong>:
+            {{ sortKey }}
+          </p>
+        </div>
+      </div>
+
+      <!-- リスト -->
+      <div v-if="shouldShowList">
+        <article
+          class="card-item"
+          v-for="(row, idx) in viewItems"
+          :key="'row-'+idx"
+        >
+          <p class="book-title" v-html="hl(row.title)"></p>
+
+          <div class="meta-grid">
+            <template v-if="row.editor">
+              <div class="meta-label">編集者</div>
+              <div v-html="hl(row.editor)"></div>
+            </template>
+
+            <div class="meta-label">発行者</div>
+            <div v-html="hl(row.publisher || '—')"></div>
+
+            <div class="meta-label">発行年</div>
+            <div v-html="hl(row.year || '—')"></div>
+
+            <template v-if="row.note">
+              <div class="meta-label">注記</div>
+              <div v-html="hl(row.note)"></div>
+            </template>
+          </div>
+
+          <div class="meta-tags">
+            <div v-if="row.category">
+              <span class="meta-tag-label">分類</span>
+              <span class="meta-tag-val">{{ row.category }}</span>
+            </div>
+            <div v-if="row.shelf">
+              <span class="meta-tag-label">棚番号・段</span>
+              <span class="meta-tag-val">{{ row.shelf }}</span>
+            </div>
+            <div v-if="row.language">
+              <span class="meta-tag-label">言語</span>
+              <span class="meta-tag-val">{{ row.language }}</span>
+            </div>
+            <div v-if="row.rare">
+              <span class="meta-tag-label">貴重書</span>
+              <span class="meta-tag-val">{{ row.rare }}</span>
+            </div>
+            <div v-if="row.tags">
+              <span class="meta-tag-label">タグ</span>
+              <span class="meta-tag-val">{{ row.tags }}</span>
+            </div>
+            <div v-if="row.callno">
+              <span class="meta-tag-label">請求</span>
+              <span class="meta-tag-val">{{ row.callno }}</span>
+            </div>
+            <div v-if="row.score !== undefined">
+              <span class="meta-tag-label">score</span>
+              <span class="meta-tag-val">{{ row.score.toFixed(2) }}</span>
+            </div>
+          </div>
+        </article>
+      </div>
+
+      <!-- ページネーション -->
+      <div class="pagination-wrapper" v-if="getPageCount > 1">
+        <paginate
+          :page-count="getPageCount"
+          :page-range="3"
+          :margin-pages="1"
+          :click-handler="paginateClickCallback"
+          :prev-text="'＜'"
+          :next-text="'＞'"
+          :container-class="'pagination-list'"
+          :page-class="'page'"
+          :page-link-class="'pagination-link'"
+          :prev-class="'page'"
+          :next-class="'page'"
+          :active-class="'pagination-active'"
+        ></paginate>
+      </div>
+    </div>
+
+    <!-- 依存ライブラリ -->
+    <script src="https://cdn.jsdelivr.net/npm/vue@2.7.16/dist/vue.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/lodash@4.17.21/lodash.min.js"></script>
+    <script src="https://unpkg.com/vuejs-paginate@latest"></script>
+
+    <script>
+      Vue.component('paginate', VuejsPaginate);
+
+      new Vue({
+        el: '#app',
+        data: {
+          // 既定CSVは「SKS_booklist.csv」（同階層 or 相対パス調整）
+          DEFAULT_CSV_PATH: '../SKS_booklist.csv',
+          csvTitle: '',
+          csvCols: [],
+          csvData: [],
+          // UI
+          parPage: 20,
+          currentPage: 1,
+          stagedSearch: '',
+          searchWord: '',
+          sortKey: 'shelf', // 'shelf' | 'new' | 'old' | ''
+
+          // サーバー検索
+          API_BASE: 'http://localhost:8787',
+          useServerResult: false,
+          serverHits: [],
+          serverTotal: 0,
+          lastServerNote: '',
+          isSearching: false,
+
+          // デバッグ
+          showDebug: false,
+          data: { serverQueryEcho: '' },
+        },
+
+        /* ===== ユーティリティ（ヘッダ正規化＋柔軟マッチ） ===== */
+        methods: {
+          normalizeHeader(h) {
+            return String(h || '')
+              .normalize('NFKC') // 全角→半角など
+              .trim()
+              .toLowerCase()
+              .replace(/\s+/g, '') // 空白除去
+              .replace(/[:：]/g, ':'); // コロン統一
+          },
+          indexOfHeader(aliases) {
+            const norms = this.csvCols.map((c) => this.normalizeHeader(c));
+            const want = (Array.isArray(aliases) ? aliases : [aliases]).map(
+              this.normalizeHeader
+            );
+            // 完全一致
+            for (let i = 0; i < norms.length; i++) {
+              if (want.includes(norms[i])) return i;
+            }
+            // 部分一致（保険）
+            for (let i = 0; i < norms.length; i++) {
+              if (want.some((w) => norms[i].includes(w))) return i;
+            }
+            return -1;
+          },
+          field(row, aliases) {
+            const idx = this.indexOfHeader(aliases);
+            return idx >= 0 ? row[idx] : undefined;
+          },
+          escapeHtml(s) {
+            return String(s ?? '')
+              .replace(/&/g, '&amp;')
+              .replace(/</g, '&lt;')
+              .replace(/>/g, '&gt;')
+              .replace(/"/g, '&quot;')
+              .replace(/'/g, '&#39;');
+          },
+          hl(s) {
+            const text = this.escapeHtml(s);
+            const q = (this.searchWord || this.stagedSearch || '').trim();
+            if (!q) return text;
+            try {
+              const re = new RegExp(
+                q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'),
+                'gi'
+              );
+              return text.replace(re, (m) => `<mark class="q">${m}</mark>`);
+            } catch {
+              return text;
+            }
+          },
+
+          /* ===== CSV 読み込み ===== */
+          OpenDialog(ev) {
+            const file = ev.target.files && ev.target.files[0];
+            if (!file) return;
+            const reader = new FileReader();
+            this.csvTitle = file.name;
+            reader.onload = (e) => this.ConvertCsv(e.target.result);
+            reader.readAsText(file, 'UTF-8');
+            this.UseLocal();
+          },
+          RequestCsvPath(csvPath) {
+            const xhr = new XMLHttpRequest();
+            xhr.open('GET', csvPath, true);
+            xhr.overrideMimeType('text/plain; charset=UTF-8');
+            xhr.onload = () => {
+              this.csvTitle = csvPath;
+              this.ConvertCsv(xhr.responseText);
+            };
+            xhr.send(null);
+            this.UseLocal();
+          },
+          ConvertCsv(csvText) {
+            const isTSV = (csvText.split('\n')[0] || '').includes('\t');
+            Papa.parse(csvText, {
+              delimiter: isTSV ? '\t' : ',',
+              skipEmptyLines: 'greedy',
+              complete: (results) => {
+                if (!results.data || !results.data.length) return;
+                this.csvCols = results.data[0].map((s) => String(s).trim());
+                this.csvData = results.data.slice(1);
+                this.currentPage = 1;
+              },
+            });
+          },
+
+          /* ===== 並べ替えキー ===== */
+          shelfKey(row) {
+            const v = this.field(row, ['棚番号-段', '棚番号', '棚']) ?? '';
+            const m = String(v).match(/[0-9]+(\.[0-9]+)?/);
+            return m ? Number(m[0]) : Infinity;
+          },
+          yearKey(row) {
+            const y = this.field(row, ['発行年', '出版年']) ?? '';
+            const m = String(y).match(/[0-9]{3,4}/);
+            return m ? Number(m[0]) : NaN;
+          },
+
+          /* ===== ページング ===== */
+          paginateClickCallback(pageNum) {
+            this.currentPage = Number(pageNum) || 1;
+          },
+
+          /* ===== サーバー検索（POST /search） ===== */
+          async ServerSearch() {
+            this.isSearching = true;
+            try {
+              const sort =
+                this.sortKey === 'new'
+                  ? 'new'
+                  : this.sortKey === 'old'
+                  ? 'old'
+                  : null;
+
+              const body = {
+                query: this.stagedSearch || this.searchWord || '',
+                top_k: this.parPage,
+                sort,
+              };
+              const res = await fetch(`${this.API_BASE}/search`, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(body),
+              });
+              const json = await res.json();
+              if (!res.ok) throw new Error(json?.detail || 'Server error');
+
+              this.serverHits = json.hits || [];
+              this.serverTotal = json.total || this.serverHits.length;
+              this.lastServerNote = json.note || '';
+              this.useServerResult = true;
+              this.currentPage = 1;
+
+              if (!this.serverHits.length) {
+                alert(
+                  'サーバー検索は成功しましたが0件でした。キーワードや列名をご確認ください。'
+                );
+              }
+            } catch (e) {
+              console.error(e);
+              alert('サーバー検索に失敗: ' + (e.message || e));
+            } finally {
+              this.isSearching = false;
+            }
+          },
+
+          /* ===== ローカル検索の確定 ===== */
+          UseLocal() {
+            this.useServerResult = false;
+            this.currentPage = 1;
+          },
+          DoLocalSearch() {
+            if (!this.csvData || this.csvData.length === 0) {
+              alert(
+                'CSVが読み込まれていません。先に「CSVを選択」か「既定CSV」を押してください。'
+              );
+              return;
+            }
+            this.searchWord = this.stagedSearch || '';
+            this.useServerResult = false;
+            this.currentPage = 1;
+          },
+        },
+
+        /* ===== 派生値 ===== */
+        computed: {
+          shouldShowList() {
+            if (this.useServerResult)
+              return this.serverHits && this.serverHits.length > 0;
+            const hasHeader = this.csvCols && this.csvCols.length > 0;
+            const hasRows = this.csvData && this.csvData.length > 0;
+            const firstCell = String(
+              (this.csvData[0] || [])[0] || this.csvCols[0] || ''
+            ).trim();
+            const looksHtml =
+              /^</.test(firstCell) &&
+              /^(html|head|meta)\b/i.test(firstCell.replace(/^</, ''));
+            return hasHeader && hasRows && !looksHtml;
+          },
+
+          // ローカル検索（searchWord はボタン押下で確定）
+          filteredItems() {
+            let rows = this.csvData;
+            if (this.searchWord) {
+              const q = this.searchWord;
+              rows = rows.filter((r) =>
+                r.some((c) => String(c ?? '').includes(q))
+              );
+            }
+            if (this.sortKey === 'shelf') {
+              rows = _.orderBy(rows, (r) => this.shelfKey(r), ['asc']);
+            } else if (this.sortKey === 'new') {
+              rows = _.orderBy(rows, (r) => this.yearKey(r), ['desc']);
+            } else if (this.sortKey === 'old') {
+              rows = _.orderBy(rows, (r) => this.yearKey(r), ['asc']);
+            }
+            return rows;
+          },
+
+          // 表示アイテム（サーバー or ローカル）
+          viewItems() {
+            if (this.useServerResult) {
+              return this.serverHits.map((h) => ({
+                title: h.title,
+                editor: h.editor || '',
+                publisher: h.publisher || '',
+                year: h.year || '',
+                category: h.category || '',
+                shelf: h.shelf || '',
+                callno: h.callno || '',
+                note: h.note || '',
+                language: h.language || '',
+                rare: h.rare || '',
+                tags: h.tags || '',
+                score: typeof h.score === 'number' ? h.score : undefined,
+              }));
+            } else {
+              const current = this.currentPage * this.parPage;
+              const start = current - this.parPage;
+              const rows = this.filteredItems.slice(start, current);
+              return rows.map((r) => ({
+                title: this.field(r, ['タイトル', 'title', '書名']) || r[0],
+                editor: this.field(r, ['編著者', '編集者', '著者']),
+                publisher: this.field(r, ['発行者', '出版社', '出版者']),
+                year: this.field(r, ['発行年', '出版年']),
+                category: this.field(r, [
+                  '分類:ndc',
+                  '分類:n dc',
+                  '分類: n d c',
+                  '分類: ndc',
+                  '分類',
+                ]),
+                shelf: this.field(r, ['棚番号-段', '棚番号', '棚']),
+                callno: this.field(r, ['請求記号', '請求']),
+                note: this.field(r, [
+                  '注記：原著名／仮訳、isbn等',
+                  '注記',
+                  '備考',
+                ]),
+                language: this.field(r, ['言語', 'language']),
+                rare: this.field(r, ['貴重書']),
+                tags: this.field(r, ['タグ', 'tags']),
+              }));
+            }
+          },
+
+          // ページ数
+          getPageCount() {
+            return this.useServerResult
+              ? 1
+              : Math.max(
+                  1,
+                  Math.ceil(this.filteredItems.length / this.parPage)
+                );
+          },
+
+          // 件数表示
+          resultCount() {
+            return this.useServerResult
+              ? this.serverHits
+                ? this.serverHits.length
+                : 0
+              : this.filteredItems
+              ? this.filteredItems.length
+              : 0;
+          },
+
+          // モード表示
+          modeLabel() {
+            return this.useServerResult
+              ? 'サーバー検索（GPT）'
+              : 'ローカル検索';
+          },
+        },
+
+        mounted() {
+          this.RequestCsvPath(this.DEFAULT_CSV_PATH);
+          // 任意: サーバーのヘルスチェック。存在しなくても無視。
+          fetch(`${this.API_BASE}/health`)
+            .then((r) => r.json())
+            .then((j) => console.log('API /health:', j))
+            .catch(() => {});
+        },
+      });
+    </script>
+  </body>
+</html>
